@@ -1,0 +1,6 @@
+Spielfeld und Bedienelemente bleiben frei von Kameraaussparungen und Systemleisten.
+Zoom, Neigung und Drehung der 3D-Ansicht bleiben bei Größenänderungen erhalten.
+Mehrspieler: Neu-Konnektion auch vor dem Spielstart, z. B. nach dem Teilen des Spiellinks.
+Mehrspieler: Eine Minute Zeit für die Rückkehr nach Verbindungsverlust; Mitspieler erfahren sofort, wenn jemand das Spiel bewusst verlässt.
+Die App dreht sich mit dem Gerät; das Querformat lässt sich in den Einstellungen fixieren.
+Fehlerkorrekturen.

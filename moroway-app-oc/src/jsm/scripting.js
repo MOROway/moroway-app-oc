@@ -34,6 +34,40 @@ function measureViewSpace() {
     client.devicePixelRatio = window.devicePixelRatio;
     client.width = window.innerWidth;
     client.height = window.innerHeight;
+    // Edges hidden by the device (cutouts, system bars) in CSS pixels, from the safe-area insets
+    // general.css copies into custom properties; at the top also the title bar of an installed
+    // desktop app drawing into it (Window Controls Overlay): the larger of both counts
+    client.unsafeArea = {};
+    ["top", "right", "bottom", "left"].forEach(function (side) {
+        client.unsafeArea[side] = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--unsafe-area-" + side)) || 0;
+    });
+    if ("windowControlsOverlay" in navigator) {
+        const windowControlsOverlayRect = navigator.windowControlsOverlay.getTitlebarAreaRect();
+        //TODO: Remove cast once TS is ready
+        if (windowControlsOverlayRect.top === 0) {
+            client.unsafeArea.top = Math.max(client.unsafeArea.top, windowControlsOverlayRect.height);
+        }
+    }
+    // The board keeps clear of the edges the Android app passes for it (its system bars, but not
+    // the camera cutout, as a small hole over the board does no harm), elsewhere of all hidden edges
+    client.boardUnsafeArea = {};
+    ["top", "right", "bottom", "left"].forEach(function (side) {
+        const boardUnsafeArea = getComputedStyle(document.documentElement).getPropertyValue("--board-unsafe-area-" + side);
+        client.boardUnsafeArea[side] = boardUnsafeArea === "" ? client.unsafeArea[side] : parseFloat(boardUnsafeArea) || 0;
+    });
+    // Opposite edges leaving no room between them are ignored: the board would get no size
+    [client.unsafeArea, client.boardUnsafeArea].forEach(function (unsafeArea) {
+        if (unsafeArea.top + unsafeArea.bottom >= client.height) {
+            unsafeArea.top = unsafeArea.bottom = 0;
+        }
+        if (unsafeArea.left + unsafeArea.right >= client.width) {
+            unsafeArea.left = unsafeArea.right = 0;
+        }
+    });
+    // The same edges for the stylesheets
+    ["top", "right", "bottom", "left"].forEach(function (side) {
+        document.documentElement.style.setProperty("--client-unsafe-area-" + side, client.unsafeArea[side] + "px");
+    });
     canvasMargins.style.width = canvasForeground.style.width = canvasSemiForeground.style.width = canvasBackground.style.width = canvasGesture.style.width = canvas2.style.width = canvas.style.width = client.width + "px";
     canvasMargins.style.height = canvasForeground.style.height = canvasSemiForeground.style.height = canvasBackground.style.height = canvasGesture.style.height = canvas2.style.height = canvas.style.height = client.height + "px";
     canvasMargins.width = canvasForeground.width = canvasSemiForeground.width = canvasBackground.width = canvasGesture.width = canvas2.width = canvas.width = client.width * client.devicePixelRatio;
@@ -108,6 +142,19 @@ function measureFontSize(text, fontFamily, fontSize, wantedTextWidth, approximat
 }
 function getFontSize(font, unit) {
     return parseInt(font.replace(unit, ""), 10);
+}
+// Height free for a notification at the bottom left: below the board, or all of it with the 3D
+// follow cameras, which fill the screen
+function getNotificationSpace() {
+    return gui.three && three.cameraMode != ThreeCameraModes.BIRDS_EYE ? client.height : client.y - client.boardUnsafeArea.top + menus.outerContainer.height;
+}
+// Height of a 3D model as loaded: its clones only differ in scale and in turns that keep the height
+function getModelHeight3D(src) {
+    return new THREE.Box3().setFromObject(objects3D[src]).getSize(new THREE.Vector3()).z;
+}
+function getAngleDifference(from, to) {
+    // within ±π, as atan2 jumps from π to -π
+    return Math.atan2(Math.sin(to - from), Math.cos(to - from));
 }
 /*******************************************
  *             Mode functions              *
@@ -323,6 +370,11 @@ function drawBackground() {
     /////BACKGROUND/Margins////
     contextMargins.clearRect(0, 0, canvasMargins.width, canvasMargins.height);
     contextMargins.setTransform(client.zoomAndTilt.realScale, 0, 0, client.zoomAndTilt.realScale, (-(client.zoomAndTilt.realScale - 1) * canvasMargins.width) / 2 + client.zoomAndTilt.offsetX, (-(client.zoomAndTilt.realScale - 1) * canvasMargins.height) / 2 + client.zoomAndTilt.offsetY);
+    // The margins around the board and its menu, as whole pixels so the parts tile without overlap
+    const marginTop = Math.round(background.y);
+    const marginBottom = Math.round(background.y + background.height + menus.outerContainer.height * client.devicePixelRatio);
+    const marginLeft = Math.round(background.x);
+    const marginRight = Math.round(background.x + background.width);
     contextMargins.save();
     if (konamiState < 0) {
         contextMargins.fillStyle = getKonamiGradient();
@@ -330,30 +382,14 @@ function drawBackground() {
     else if (client.zoomAndTilt.realScale == 1) {
         var width = pic.height / pic.width - canvasMargins.height / canvasMargins.width < 0 ? canvasMargins.height * (pic.width / pic.height) : canvasMargins.width;
         var height = pic.height / pic.width - canvasMargins.height / canvasMargins.width < 0 ? canvasMargins.height : canvasMargins.width * (pic.height / pic.width);
-        var posX = 0;
-        var posY = 0;
-        var picPosX = (((width - canvasMargins.width) / 2) * pic.width) / width;
-        var picPosY = (((height - canvasMargins.height) / 2) * pic.height) / height;
-        var fillWidth = canvasMargins.width;
-        var fillHeight = background.y;
-        var picWidth = (fillWidth * pic.width) / width;
-        var picHeight = (fillHeight * pic.height) / height;
-        drawImage(pic, posX, posY, fillWidth, fillHeight, contextMargins, picPosX, picPosY, picWidth, picHeight);
-        posY += background.y + background.height + menus.outerContainer.height * client.devicePixelRatio;
-        picPosY += ((background.y + background.height + menus.outerContainer.height * client.devicePixelRatio) * pic.height) / height;
-        drawImage(pic, posX, posY, fillWidth, fillHeight, contextMargins, picPosX, picPosY, picWidth, picHeight);
-        posX = 0;
-        posY = 0;
-        picPosX = (((width - canvasMargins.width) / 2) * pic.width) / width;
-        picPosY = (((height - canvasMargins.height) / 2) * pic.height) / height;
-        fillWidth = background.x;
-        fillHeight = canvasMargins.height;
-        picWidth = (fillWidth * pic.width) / width;
-        picHeight = (fillHeight * pic.height) / height;
-        drawImage(pic, posX, posY, fillWidth, fillHeight, contextMargins, picPosX, picPosY, picWidth, picHeight);
-        posX += background.x + background.width;
-        picPosX += ((background.x + background.width) * pic.width) / width;
-        drawImage(pic, posX, posY, fillWidth, fillHeight, contextMargins, picPosX, picPosY, picWidth, picHeight);
+        // Draws the part of the picture, scaled to cover the canvas, that lies in the given margin
+        function drawMargin(x, y, marginWidth, marginHeight) {
+            drawImage(pic, x, y, marginWidth, marginHeight, contextMargins, (((width - canvasMargins.width) / 2 + x) * pic.width) / width, (((height - canvasMargins.height) / 2 + y) * pic.height) / height, (marginWidth * pic.width) / width, (marginHeight * pic.height) / height);
+        }
+        drawMargin(0, 0, canvasMargins.width, marginTop);
+        drawMargin(0, marginBottom, canvasMargins.width, canvasMargins.height - marginBottom);
+        drawMargin(0, marginTop, marginLeft, marginBottom - marginTop);
+        drawMargin(marginRight, marginTop, canvasMargins.width - marginRight, marginBottom - marginTop);
         var bgGradient = contextMargins.createLinearGradient(0, 0, canvasMargins.width, canvasMargins.height / 2);
         bgGradient.addColorStop(0, "rgba(0,0,0,1)");
         bgGradient.addColorStop(0.2, "rgba(0,0,0,0.95)");
@@ -366,10 +402,10 @@ function drawBackground() {
     else {
         contextMargins.fillStyle = "black";
     }
-    contextMargins.fillRect(0, 0, background.x, canvasMargins.height);
-    contextMargins.fillRect(0, 0, canvasMargins.width, background.y);
-    contextMargins.fillRect(background.x + background.width, 0, background.x, canvasMargins.height);
-    contextMargins.fillRect(0, background.y + background.height + menus.outerContainer.height * client.devicePixelRatio, canvasMargins.width, background.y);
+    contextMargins.fillRect(0, 0, canvasMargins.width, marginTop);
+    contextMargins.fillRect(0, marginBottom, canvasMargins.width, canvasMargins.height - marginBottom);
+    contextMargins.fillRect(0, marginTop, marginLeft, marginBottom - marginTop);
+    contextMargins.fillRect(marginRight, marginTop, canvasMargins.width - marginRight, marginBottom - marginTop);
     contextMargins.restore();
     /////DRAW/BACKGROUND/Konami/////
     if (konamiState < 0) {
@@ -423,7 +459,7 @@ function drawMenu(state) {
         }
         var itemSize = Math.min(menus.itemDefaultSize, (menus.itemDefaultSize * menusInnerWidth) / (menus.itemDefaultSize * menu.items.length));
         if (menus.floating) {
-            itemSize = Math.min(itemSize, Math.max(itemSize / 2, 30));
+            itemSize = Math.min(itemSize, 55);
         }
         for (var i = 0; i < menu.items.length; i++) {
             menu.items[i].style.display = "";
@@ -568,26 +604,23 @@ function beforeOptionsMenuChange() {
 }
 function calcMenusAndBackground(state) {
     function calcBackground(simulate = false) {
-        var additionalHeight;
-        if (simulate) {
-            additionalHeight = 0;
-        }
-        else {
-            additionalHeight = menus.outerContainer.height * client.devicePixelRatio;
-        }
-        if (canvasBackground.width / canvasBackground.height / ((canvasBackground.height - additionalHeight) / canvasBackground.height) < pics[background.src].width / pics[background.src].height) {
+        // The board fits into the canvas without its hidden edges and without the menu below the
+        // board
+        const availableWidth = canvasBackground.width - (client.boardUnsafeArea.left + client.boardUnsafeArea.right) * client.devicePixelRatio;
+        const availableHeight = canvasBackground.height - (client.boardUnsafeArea.top + client.boardUnsafeArea.bottom) * client.devicePixelRatio - (simulate ? 0 : menus.outerContainer.height * client.devicePixelRatio);
+        if (availableWidth / availableHeight < pics[background.src].width / pics[background.src].height) {
             client.normalRatio = true;
-            background.width = canvasBackground.width;
-            background.height = pics[background.src].height * (canvasBackground.width / pics[background.src].width);
-            background.x = 0;
-            background.y = canvasBackground.height / 2 - background.height / 2 - additionalHeight / 2;
+            background.width = availableWidth;
+            background.height = pics[background.src].height * (availableWidth / pics[background.src].width);
+            background.x = client.boardUnsafeArea.left * client.devicePixelRatio;
+            background.y = client.boardUnsafeArea.top * client.devicePixelRatio + (availableHeight - background.height) / 2;
         }
         else {
             client.normalRatio = false;
-            background.width = pics[background.src].width * (canvasBackground.height / pics[background.src].height) * ((canvasBackground.height - additionalHeight) / canvasBackground.height);
-            background.height = canvasBackground.height - additionalHeight;
-            background.x = canvasBackground.width / 2 - background.width / 2;
-            background.y = 0;
+            background.width = pics[background.src].width * (availableHeight / pics[background.src].height);
+            background.height = availableHeight;
+            background.x = client.boardUnsafeArea.left * client.devicePixelRatio + (availableWidth - background.width) / 2;
+            background.y = client.boardUnsafeArea.top * client.devicePixelRatio;
         }
         if (APP_DATA.debug && debug.showHidden) {
             background.x = 0;
@@ -768,7 +801,7 @@ function calcMenusAndBackground(state) {
             set3DItems();
             calcMenusAndBackground("items-change");
             if (getSetting("classicUI") && !classicUI.trainSwitch.selectedTrainDisplay.visible && !gui.three) {
-                notify("#canvas-notifier", formatJSString(getString("appScreenTrainSelected", "."), getString(["appScreenTrainNames", trainParams.selected])), NotificationPriority.High, 1250, null, null, client.y + menus.outerContainer.height);
+                notify("#canvas-notifier", formatJSString(getString("appScreenTrainSelected", "."), getString(["appScreenTrainNames", trainParams.selected])), NotificationPriority.High, 1250, null, null, getNotificationSpace());
             }
         };
         menus.options.elements.view3DNightToggle.onclick = function () {
@@ -806,14 +839,14 @@ function calcMenusAndBackground(state) {
     menus.options.items = document.querySelectorAll("#canvas-options-inner > *:not(.hidden):not(.settings-hidden):not(.gui-hidden)");
     if (currentMode != Modes.DEMO && menus.options.items.length > 0) {
         menus.small = !client.isSmall;
-        menus.outerContainer.height = menus.small ? Math.max(25, Math.ceil(client.height / 25)) : Math.max(50, Math.ceil(client.height / 15));
+        menus.outerContainer.height = menus.small ? Math.max(40, Math.ceil(client.height / 25)) : Math.max(70, Math.ceil(client.height / 15));
         menus.outerContainer.element.style.display = "";
         calcBackground(true);
-        if (menus.small && client.y >= menus.outerContainer.height) {
+        if (menus.small && client.y - client.boardUnsafeArea.top >= menus.outerContainer.height) {
             menus.floating = true;
             menus.outerContainer.height = 0;
         }
-        else if (menus.outerContainer.height >= client.height / 2) {
+        else if (menus.outerContainer.height >= (client.height - client.boardUnsafeArea.top - client.boardUnsafeArea.bottom) / 2) {
             menus.small = true;
             menus.outerContainer.height = 0;
             menus.outerContainer.element.style.display = "none";
@@ -825,14 +858,12 @@ function calcMenusAndBackground(state) {
         menus.outerContainer.element.style.display = "none";
     }
     calcBackground();
-    menus.outerContainer.width = background.width / client.devicePixelRatio;
-    if (window.innerWidth > window.innerHeight) {
-        const unsafeArea = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--unsafe-area-bottom"));
-        menus.outerContainer.width -= Math.min(background.width / client.devicePixelRatio / 20, unsafeArea);
-    }
+    // The menu follows the board, but as a control keeps clear of all hidden side edges
+    const menuLeft = Math.max(client.x, client.unsafeArea.left);
+    menus.outerContainer.width = Math.min(client.x + background.width / client.devicePixelRatio, client.width - client.unsafeArea.right) - menuLeft;
     menus.innerWidthRelativeToItemLength = false;
     menus.innerWidth = ((getSetting("classicUI") && !gui.three) || menus.floating ? 0.5 : 1) * menus.outerContainer.width;
-    var availableHeight = menus.floating ? client.y : menus.outerContainer.height;
+    var availableHeight = menus.floating ? client.y - client.boardUnsafeArea.top : menus.outerContainer.height;
     menus.itemDefaultSize = availableHeight * 0.5;
     if (menus.small && (!menus.floating || client.width * 0.75 >= client.height)) {
         menus.innerWidthRelativeToItemLength = true;
@@ -859,14 +890,14 @@ function calcMenusAndBackground(state) {
     if (!gui.three || three.cameraMode == ThreeCameraModes.BIRDS_EYE) {
         menus.outerContainer.element.style.top = client.y + background.height / client.devicePixelRatio + "px";
         menus.outerContainer.element.style.bottom = "unset";
-        menus.outerContainer.element.style.left = client.x + "px";
+        menus.outerContainer.element.style.left = menuLeft + "px";
         menus.outerContainer.element.style.right = "unset";
     }
     else {
         menus.outerContainer.element.style.top = "unset";
-        menus.outerContainer.element.style.bottom = "0px";
+        menus.outerContainer.element.style.bottom = client.unsafeArea.bottom + "px";
         menus.outerContainer.element.style.left = "unset";
-        menus.outerContainer.element.style.right = "0px";
+        menus.outerContainer.element.style.right = client.unsafeArea.right + "px";
     }
     if (state == "load") {
         const event = new CustomEvent("moroway-app-after-calc-options-menu-load");
@@ -874,6 +905,10 @@ function calcMenusAndBackground(state) {
     }
     else {
         drawMenu(state);
+        // While zoomed the outer menu stays hidden, as the frame loop hides it when zooming
+        if (client.zoomAndTilt.realScale != 1) {
+            drawMenu("hide-outer");
+        }
     }
 }
 export function optionsMenuEditorAdd(id, title, icon, onClickFunction) {
@@ -947,8 +982,10 @@ function getGesture(gesture) {
                 client.zoomAndTilt.pinchY -= gesture.deltaY / client.zoomAndTilt.realScale;
                 break;
             case "tilt":
-                client.zoomAndTilt.tiltX -= gesture.deltaX;
-                client.zoomAndTilt.tiltY -= gesture.deltaY;
+                if (gui.three) {
+                    client.zoomAndTilt.tiltX -= gesture.deltaX;
+                    client.zoomAndTilt.tiltY -= gesture.deltaY;
+                }
                 break;
             case "rotate":
                 if (gui.three) {
@@ -959,6 +996,11 @@ function getGesture(gesture) {
         client.zoomAndTilt.offsetX = (canvasGesture.width / 2 - client.zoomAndTilt.pinchX) * client.zoomAndTilt.realScale;
         client.zoomAndTilt.offsetY = (canvasGesture.height / 2 - client.zoomAndTilt.pinchY) * client.zoomAndTilt.realScale;
     }
+    applyZoomAndTilt();
+}
+// Limits zoom and tilt and applies them with the rotation to the 3D view: after a gesture, after
+// a resize and when the Konami mode ends
+function applyZoomAndTilt() {
     var xMaxOffset = (client.zoomAndTilt.realScale - 1) * (canvasGesture.width / 2 - background.x);
     var yMaxOffset = (client.zoomAndTilt.realScale - 1) * (canvasGesture.height / 2 - background.y);
     if (client.zoomAndTilt.offsetX > xMaxOffset) {
@@ -1001,6 +1043,10 @@ function getGesture(gesture) {
     }
     // The konami mode lets the board tilt over without limits
     if (konamiState >= 0) {
+        // The tilt counts within half a turn, where it looks the same, as the Konami mode can tilt
+        // the board further
+        client.zoomAndTilt.tiltX = client.width / 2 + getAngleDifference(0, (client.zoomAndTilt.tiltX - client.width / 2) / client.width) * client.width;
+        client.zoomAndTilt.tiltY = client.height / 2 + getAngleDifference(0, (client.zoomAndTilt.tiltY - client.height / 2) / client.height) * client.height;
         var xMinTilt = -client.width / 2;
         var xMaxTilt = client.width * 1.5;
         var yMinTilt = -client.height / 2;
@@ -1024,9 +1070,10 @@ function getGesture(gesture) {
     three.scene.rotation.y = (client.zoomAndTilt.tiltX - client.width / 2) / client.width;
     three.scene.rotation.z = client.zoomAndTilt.rotation;
     // The board is scaled to fit and turned around its own centre instead of the window centre
-    const shift = fit * three.calcPositionY();
-    const pivotX = shift * Math.sin(client.zoomAndTilt.rotation);
-    const pivotY = three.calcPositionY() - shift * Math.cos(client.zoomAndTilt.rotation);
+    const positionX = three.calcPositionX();
+    const positionY = three.calcPositionY();
+    const pivotX = positionX - fit * (positionX * Math.cos(client.zoomAndTilt.rotation) - positionY * Math.sin(client.zoomAndTilt.rotation));
+    const pivotY = positionY - fit * (positionX * Math.sin(client.zoomAndTilt.rotation) + positionY * Math.cos(client.zoomAndTilt.rotation));
     const pivot = new THREE.Vector3(pivotX, pivotY, 0);
     const tilt = new THREE.Euler(three.scene.rotation.x, three.scene.rotation.y, 0);
     three.scene.scale.setScalar(fit);
@@ -1139,12 +1186,12 @@ function onMouseRight(event) {
     client.chosenInputMethod = "mouse";
     if (!controlCenter.showCarCenter && gui.controlCenter && !gui.konamiOverlay && !onlineConnection.stop && (client.zoomAndTilt.realScale == 1 || gui.three)) {
         controlCenter.showCarCenter = true;
-        notify("#canvas-notifier", getString("appScreenCarControlCenterTitle"), NotificationPriority.Low, 1000, null, null, client.y + menus.outerContainer.height);
+        notify("#canvas-notifier", getString("appScreenCarControlCenterTitle"), NotificationPriority.Low, 1000, null, null, getNotificationSpace());
     }
     else {
         gui.controlCenter = !gui.controlCenter && !gui.konamiOverlay && !onlineConnection.stop && (client.zoomAndTilt.realScale == 1 || gui.three);
         if (gui.controlCenter) {
-            notify("#canvas-notifier", getString("appScreenControlCenterTitle"), NotificationPriority.Low, 1000, null, null, client.y + menus.outerContainer.height);
+            notify("#canvas-notifier", getString("appScreenControlCenterTitle"), NotificationPriority.Low, 1000, null, null, getNotificationSpace());
         }
         controlCenter.mouse.clickEvent = false;
         controlCenter.mouse.wheelScrolls = false;
@@ -1164,10 +1211,6 @@ function getFingersAngle(touches) {
 }
 function getFingersCentre(touches) {
     return { x: (touches[0].clientX + touches[1].clientX) / 2, y: (touches[0].clientY + touches[1].clientY) / 2 };
-}
-function getAngleDifference(from, to) {
-    // within ±π, as atan2 jumps from π to -π
-    return Math.atan2(Math.sin(to - from), Math.cos(to - from));
 }
 function getTouchMove(event) {
     event.preventDefault();
@@ -1319,13 +1362,13 @@ function getTouchEnd(event) {
     if (controlCenter.mouse.prepare && event.touches.length == 0) {
         if (!controlCenter.showCarCenter && gui.controlCenter && !gui.konamiOverlay && !onlineConnection.stop && (client.zoomAndTilt.realScale == 1 || gui.three)) {
             controlCenter.showCarCenter = true;
-            notify("#canvas-notifier", getString("appScreenCarControlCenterTitle"), NotificationPriority.Low, 1000, null, null, client.y + menus.outerContainer.height);
+            notify("#canvas-notifier", getString("appScreenCarControlCenterTitle"), NotificationPriority.Low, 1000, null, null, getNotificationSpace());
             controlCenter.mouse.clickEvent = controlCenter.mouse.hold = controlCenter.mouse.prepare = false;
         }
         else {
             gui.controlCenter = !gui.controlCenter && !gui.konamiOverlay && !onlineConnection.stop && (client.zoomAndTilt.realScale == 1 || gui.three);
             if (gui.controlCenter) {
-                notify("#canvas-notifier", getString("appScreenControlCenterTitle"), NotificationPriority.Low, 1000, null, null, client.y + menus.outerContainer.height);
+                notify("#canvas-notifier", getString("appScreenControlCenterTitle"), NotificationPriority.Low, 1000, null, null, getNotificationSpace());
             }
             controlCenter.mouse.clickEvent = controlCenter.mouse.hold = controlCenter.mouse.prepare = false;
         }
@@ -1433,7 +1476,8 @@ function onKeyDown(event) {
             if (konamiState == 0) {
                 drawBackground();
                 background3D.animateBehind(true);
-                resetTilt();
+                // The tilt returns within its limits, which hold again
+                applyZoomAndTilt();
             }
         }
         else if (konamiState > 0) {
@@ -1660,9 +1704,13 @@ function requestResize() {
             }
             onlineConnection.resized = true;
         }
-        resetAll();
+        // Zoom, rotation and tilt are kept
+        resetGestures();
         oldBackground = copyJSObject(background);
         measureViewSpace();
+        // The tilt follows from its angles, which fit any size
+        client.zoomAndTilt.tiltX = (three.scene.rotation.y + 0.5) * client.width;
+        client.zoomAndTilt.tiltY = (three.scene.rotation.x + 0.5) * client.height;
         calcMenusAndBackground("resize");
         three.renderer.setPixelRatio(client.devicePixelRatio);
         three.renderer.setSize(client.width, client.height);
@@ -1675,6 +1723,12 @@ function requestResize() {
         three.followCamera.aspect = client.width / client.height;
         three.followCamera.fov = Math.min(45, 45 / (client.width / client.height / 2));
         three.followCamera.updateProjectionMatrix();
+        // The zoom stays on the same spot of the board
+        client.zoomAndTilt.pinchX = background.x + (client.zoomAndTilt.pinchX - oldBackground.x) * (background.width / oldBackground.width);
+        client.zoomAndTilt.pinchY = background.y + (client.zoomAndTilt.pinchY - oldBackground.y) * (background.height / oldBackground.height);
+        client.zoomAndTilt.offsetX = (canvasGesture.width / 2 - client.zoomAndTilt.pinchX) * client.zoomAndTilt.realScale;
+        client.zoomAndTilt.offsetY = (canvasGesture.height / 2 - client.zoomAndTilt.pinchY) * client.zoomAndTilt.realScale;
+        applyZoomAndTilt();
         background3D.behind.width = client.width * client.devicePixelRatio;
         background3D.behind.height = client.height * client.devicePixelRatio;
         background3D.behind.style.width = client.width + "px";
@@ -1790,7 +1844,7 @@ function carCollisionCourse(input1, sendNotification, fixFac = undefined) {
             context.rect(-currentObject.width / 2, -currentObject.height / 2, currentObject.width, currentObject.height);
             if (context.isPointInPath(x1, y1) || context.isPointInPath(x2, y2) || context.isPointInPath(x3, y3)) {
                 if (sendNotification && cars[input1].move) {
-                    notify("#canvas-notifier", formatJSString(getString("appScreenObjectHasCrashed", "."), getString(["appScreenCarNames", input1]), getString(["appScreenCarNames", i])), NotificationPriority.Default, 2000, null, null, client.y + menus.outerContainer.height);
+                    notify("#canvas-notifier", formatJSString(getString("appScreenObjectHasCrashed", "."), getString(["appScreenCarNames", input1]), getString(["appScreenCarNames", i])), NotificationPriority.Default, 2000, null, null, getNotificationSpace());
                 }
                 collision = true;
                 cars[input1].move = cars[input1].backToInit = false;
@@ -2076,7 +2130,7 @@ function drawObjects() {
         function toScene(point, k, offset) {
             const x = point.x + offset * normals[k].x;
             const y = point.y + offset * normals[k].y;
-            return new THREE.Vector3(three.calcScale() * ((x - background.width / 2) / background.width), three.calcScale() * (-(y - background.height / 2) / background.width) + three.calcPositionY(), (three.calcScale() * point.z) / background.width - background.width / 1000000);
+            return new THREE.Vector3(three.calcScale() * ((x - background.width / 2) / background.width) + three.calcPositionX(), three.calcScale() * (-(y - background.height / 2) / background.width) + three.calcPositionY(), (three.calcScale() * point.z) / background.width - background.width / 1000000);
         }
         for (const side of [-1, 1]) {
             const stripVertices = [];
@@ -2622,7 +2676,7 @@ function drawObjects() {
     var wasHold = hardware.mouse.isHold;
     frameNo++;
     if (frameNo % 1000000 === 0) {
-        notify("#canvas-notifier", formatJSString(getString("appScreenAMillionFrames", "."), frameNo / 1000000), NotificationPriority.Default, 10000, null, null, client.y + menus.outerContainer.height);
+        notify("#canvas-notifier", formatJSString(getString("appScreenAMillionFrames", "."), frameNo / 1000000), NotificationPriority.Default, 10000, null, null, getNotificationSpace());
     }
     if (client.zoomAndTilt.realScale != client.zoomAndTilt.realScaleOld || client.zoomAndTilt.offsetX != client.zoomAndTilt.offsetXOld || client.zoomAndTilt.offsetY != client.zoomAndTilt.offsetYOld) {
         client.zoomAndTilt.realScaleOld = client.zoomAndTilt.realScale;
@@ -2753,14 +2807,14 @@ function drawObjects() {
             if (trains3D[i] && trains3D[i].mesh) {
                 const trainFrontHeight = (three.calcScale() * train.front.z) / background.width;
                 const trainBackHeight = (three.calcScale() * train.back.z) / background.width;
-                trains3D[i].mesh.position.set((three.calcScale() * (train.x - background.x - background.width / 2)) / background.width, three.calcScale() * (-(train.y - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].positionZ + (trainFrontHeight + trainBackHeight) / 2);
+                trains3D[i].mesh.position.set((three.calcScale() * (train.x - background.x - background.width / 2)) / background.width + three.calcPositionX(), three.calcScale() * (-(train.y - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].positionZ + (trainFrontHeight + trainBackHeight) / 2);
                 if (trains3D[i].meshFront) {
-                    trains3D[i].meshFront.left.position.set((three.calcScale() * (train.wheels.front.leftX - background.x - background.width / 2)) / background.width, three.calcScale() * (-(train.wheels.front.leftY - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].positionZ + trainFrontHeight);
-                    trains3D[i].meshFront.right.position.set((three.calcScale() * (train.wheels.front.rightX - background.x - background.width / 2)) / background.width, three.calcScale() * (-(train.wheels.front.rightY - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].positionZ + trainFrontHeight);
+                    trains3D[i].meshFront.left.position.set((three.calcScale() * (train.wheels.front.leftX - background.x - background.width / 2)) / background.width + three.calcPositionX(), three.calcScale() * (-(train.wheels.front.leftY - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].positionZ + trainFrontHeight);
+                    trains3D[i].meshFront.right.position.set((three.calcScale() * (train.wheels.front.rightX - background.x - background.width / 2)) / background.width + three.calcPositionX(), three.calcScale() * (-(train.wheels.front.rightY - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].positionZ + trainFrontHeight);
                 }
                 if (trains3D[i].meshBack) {
-                    trains3D[i].meshBack.left.position.set((three.calcScale() * (train.wheels.back.leftX - background.x - background.width / 2)) / background.width, three.calcScale() * (-(train.wheels.back.leftY - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].positionZ + trainBackHeight);
-                    trains3D[i].meshBack.right.position.set((three.calcScale() * (train.wheels.back.rightX - background.x - background.width / 2)) / background.width, three.calcScale() * (-(train.wheels.back.rightY - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].positionZ + trainBackHeight);
+                    trains3D[i].meshBack.left.position.set((three.calcScale() * (train.wheels.back.leftX - background.x - background.width / 2)) / background.width + three.calcPositionX(), three.calcScale() * (-(train.wheels.back.leftY - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].positionZ + trainBackHeight);
+                    trains3D[i].meshBack.right.position.set((three.calcScale() * (train.wheels.back.rightX - background.x - background.width / 2)) / background.width + three.calcPositionX(), three.calcScale() * (-(train.wheels.back.rightY - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].positionZ + trainBackHeight);
                 }
                 if (frameNo <= train.lastDirectionChange + flickerDuration * 3) {
                     const flickerRandom = (trains3D[i].positionZ / 5) * Math.random();
@@ -2812,14 +2866,14 @@ function drawObjects() {
                 if (trains3D[i].cars[j] && trains3D[i].cars[j].mesh) {
                     const carFrontHeight = (three.calcScale() * car.front.z) / background.width;
                     const carBackHeight = (three.calcScale() * car.back.z) / background.width;
-                    trains3D[i].cars[j].mesh.position.set(three.calcScale() * ((car.x - background.x - background.width / 2) / background.width), three.calcScale() * (-(car.y - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].cars[j].positionZ + (carFrontHeight + carBackHeight) / 2);
+                    trains3D[i].cars[j].mesh.position.set(three.calcScale() * ((car.x - background.x - background.width / 2) / background.width) + three.calcPositionX(), three.calcScale() * (-(car.y - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].cars[j].positionZ + (carFrontHeight + carBackHeight) / 2);
                     if (trains3D[i].cars[j].meshFront) {
-                        trains3D[i].cars[j].meshFront.left.position.set((three.calcScale() * (car.wheels.front.leftX - background.x - background.width / 2)) / background.width, three.calcScale() * (-(car.wheels.front.leftY - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].cars[j].positionZ + carFrontHeight);
-                        trains3D[i].cars[j].meshFront.right.position.set((three.calcScale() * (car.wheels.front.rightX - background.x - background.width / 2)) / background.width, three.calcScale() * (-(car.wheels.front.rightY - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].cars[j].positionZ + carFrontHeight);
+                        trains3D[i].cars[j].meshFront.left.position.set((three.calcScale() * (car.wheels.front.leftX - background.x - background.width / 2)) / background.width + three.calcPositionX(), three.calcScale() * (-(car.wheels.front.leftY - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].cars[j].positionZ + carFrontHeight);
+                        trains3D[i].cars[j].meshFront.right.position.set((three.calcScale() * (car.wheels.front.rightX - background.x - background.width / 2)) / background.width + three.calcPositionX(), three.calcScale() * (-(car.wheels.front.rightY - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].cars[j].positionZ + carFrontHeight);
                     }
                     if (trains3D[i].cars[j].meshBack) {
-                        trains3D[i].cars[j].meshBack.left.position.set((three.calcScale() * (car.wheels.back.leftX - background.x - background.width / 2)) / background.width, three.calcScale() * (-(car.wheels.back.leftY - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].cars[j].positionZ + carBackHeight);
-                        trains3D[i].cars[j].meshBack.right.position.set((three.calcScale() * (car.wheels.back.rightX - background.x - background.width / 2)) / background.width, three.calcScale() * (-(car.wheels.back.rightY - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].cars[j].positionZ + carBackHeight);
+                        trains3D[i].cars[j].meshBack.left.position.set((three.calcScale() * (car.wheels.back.leftX - background.x - background.width / 2)) / background.width + three.calcPositionX(), three.calcScale() * (-(car.wheels.back.leftY - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].cars[j].positionZ + carBackHeight);
+                        trains3D[i].cars[j].meshBack.right.position.set((three.calcScale() * (car.wheels.back.rightX - background.x - background.width / 2)) / background.width + three.calcPositionX(), three.calcScale() * (-(car.wheels.back.rightY - background.y - background.height / 2) / background.width) + three.calcPositionY(), trains3D[i].cars[j].positionZ + carBackHeight);
                     }
                     if (frameNo <= train.lastDirectionChange + flickerDuration * 3) {
                         const flickerRandom = (trains3D[i].cars[j].positionZ / 5) * Math.random();
@@ -2870,7 +2924,7 @@ function drawObjects() {
         });
         cars.forEach(function (car, i) {
             if (cars3D[i] && cars3D[i].mesh) {
-                cars3D[i].mesh.position.set(three.calcScale() * ((car.x - background.width / 2) / background.width), three.calcScale() * (-(car.y - background.height / 2) / background.width) + three.calcPositionY(), cars3D[i].positionZ);
+                cars3D[i].mesh.position.set(three.calcScale() * ((car.x - background.width / 2) / background.width) + three.calcPositionX(), three.calcScale() * (-(car.y - background.height / 2) / background.width) + three.calcPositionY(), cars3D[i].positionZ);
                 cars3D[i].mesh.rotation.z = -car.displayAngle;
             }
             if (currentMode != Modes.DEMO && cars3D[i] && cars3D[i].meshParkingLot) {
@@ -2888,7 +2942,7 @@ function drawObjects() {
             else {
                 background3D.animateBehind(false, cars[three.followObject].displayAngle / (2 * Math.PI));
             }
-            three.followCamera.position.set(three.calcScale() * ((cars[three.followObject].outerX - background.width / 2) / background.width), three.calcScale() * (-(cars[three.followObject].outerY - background.height / 2) / background.width) + three.calcPositionY(), cars3D[three.followObject].positionZ == undefined ? 0 : cars3D[three.followObject].positionZ);
+            three.followCamera.position.set(three.calcScale() * ((cars[three.followObject].outerX - background.width / 2) / background.width) + three.calcPositionX(), three.calcScale() * (-(cars[three.followObject].outerY - background.height / 2) / background.width) + three.calcPositionY(), cars3D[three.followObject].positionZ == undefined ? 0 : cars3D[three.followObject].positionZ);
             three.followCamera.rotation.set(0, 0, 0);
             three.followCamera.rotation.z = -cars[three.followObject].displayAngle;
             if ((!carParams.autoModeOff && carParams.isBackToRoot) || (carParams.autoModeOff && (cars[three.followObject].backToInit || cars[three.followObject].backwardsState > 0))) {
@@ -3003,7 +3057,7 @@ function drawObjects() {
             const gradientSign = trains[three.followObject].standardDirection ? 1 : -1;
             const gradient = (object.front.z - object.back.z) / Math.hypot(object.front.x - object.back.x, object.front.y - object.back.y);
             const cameraZ = (object.front.z + object.back.z) / 2 + gradientSign * gradient * Math.hypot(trains[three.followObject].outerX - object.x, trains[three.followObject].outerY - object.y);
-            three.followCamera.position.set((three.calcScale() * (trains[three.followObject].outerX - background.x - background.width / 2)) / background.width, three.calcScale() * (-(trains[three.followObject].outerY - background.y - background.height / 2) / background.width) + three.calcPositionY(), (object3D.positionZ == undefined ? 0 : object3D.positionZ) + (three.calcScale() * cameraZ) / background.width);
+            three.followCamera.position.set((three.calcScale() * (trains[three.followObject].outerX - background.x - background.width / 2)) / background.width + three.calcPositionX(), three.calcScale() * (-(trains[three.followObject].outerY - background.y - background.height / 2) / background.width) + three.calcPositionY(), (object3D.positionZ == undefined ? 0 : object3D.positionZ) + (three.calcScale() * cameraZ) / background.width);
             three.followCamera.rotation.set(0, 0, 0);
             three.followCamera.rotation.z = -object.displayAngle;
             if (!trains[three.followObject].standardDirection) {
@@ -3154,11 +3208,11 @@ function drawObjects() {
                     const scale = three.calcScale();
                     switches3D[key][currentKey].squareMeshHighlight.material.color.setHex(hexSquare);
                     switches3D[key][currentKey].squareMeshHighlight.rotation.y = -angle - Math.PI / 4;
-                    switches3D[key][currentKey].squareMeshHighlight.position.set(scale * ((switches[key][currentKey].x - background.width / 2) / background.width + (switches3D[key][currentKey].squareMeshHighlight.geometry.parameters.width / 2) * Math.cos(switches3D[key][currentKey].squareMeshHighlight.rotation.y)), scale * (-(switches[key][currentKey].y - background.height / 2) / background.width + (switches3D[key][currentKey].squareMeshHighlight.geometry.parameters.width / 2) * Math.sin(switches3D[key][currentKey].squareMeshHighlight.rotation.y)) + three.calcPositionY(), scale * (switches3D[key][currentKey].squareMeshHighlight.geometry.parameters.depth / 2));
+                    switches3D[key][currentKey].squareMeshHighlight.position.set(scale * ((switches[key][currentKey].x - background.width / 2) / background.width + (switches3D[key][currentKey].squareMeshHighlight.geometry.parameters.width / 2) * Math.cos(switches3D[key][currentKey].squareMeshHighlight.rotation.y)) + three.calcPositionX(), scale * (-(switches[key][currentKey].y - background.height / 2) / background.width + (switches3D[key][currentKey].squareMeshHighlight.geometry.parameters.width / 2) * Math.sin(switches3D[key][currentKey].squareMeshHighlight.rotation.y)) + three.calcPositionY(), scale * (switches3D[key][currentKey].squareMeshHighlight.geometry.parameters.depth / 2));
                     switches3D[key][currentKey].squareMeshNormal.rotation.y = -switches[key][currentKey].angles.normal - Math.PI / 4;
-                    switches3D[key][currentKey].squareMeshNormal.position.set(scale * ((switches[key][currentKey].x - background.width / 2) / background.width + (switches3D[key][currentKey].squareMeshNormal.geometry.parameters.width / 2) * Math.cos(switches3D[key][currentKey].squareMeshNormal.rotation.y)), scale * (-(switches[key][currentKey].y - background.height / 2) / background.width + (switches3D[key][currentKey].squareMeshNormal.geometry.parameters.width / 2) * Math.sin(switches3D[key][currentKey].squareMeshNormal.rotation.y)) + three.calcPositionY(), scale * (switches3D[key][currentKey].squareMeshNormal.geometry.parameters.depth / 2));
+                    switches3D[key][currentKey].squareMeshNormal.position.set(scale * ((switches[key][currentKey].x - background.width / 2) / background.width + (switches3D[key][currentKey].squareMeshNormal.geometry.parameters.width / 2) * Math.cos(switches3D[key][currentKey].squareMeshNormal.rotation.y)) + three.calcPositionX(), scale * (-(switches[key][currentKey].y - background.height / 2) / background.width + (switches3D[key][currentKey].squareMeshNormal.geometry.parameters.width / 2) * Math.sin(switches3D[key][currentKey].squareMeshNormal.rotation.y)) + three.calcPositionY(), scale * (switches3D[key][currentKey].squareMeshNormal.geometry.parameters.depth / 2));
                     switches3D[key][currentKey].squareMeshTurned.rotation.y = -switches[key][currentKey].angles.turned - Math.PI / 4;
-                    switches3D[key][currentKey].squareMeshTurned.position.set(scale * ((switches[key][currentKey].x - background.width / 2) / background.width + (switches3D[key][currentKey].squareMeshTurned.geometry.parameters.width / 2) * Math.cos(switches3D[key][currentKey].squareMeshTurned.rotation.y)), scale * (-(switches[key][currentKey].y - background.height / 2) / background.width + (switches3D[key][currentKey].squareMeshTurned.geometry.parameters.width / 2) * Math.sin(switches3D[key][currentKey].squareMeshTurned.rotation.y)) + three.calcPositionY(), scale * (switches3D[key][currentKey].squareMeshTurned.geometry.parameters.depth / 2));
+                    switches3D[key][currentKey].squareMeshTurned.position.set(scale * ((switches[key][currentKey].x - background.width / 2) / background.width + (switches3D[key][currentKey].squareMeshTurned.geometry.parameters.width / 2) * Math.cos(switches3D[key][currentKey].squareMeshTurned.rotation.y)) + three.calcPositionX(), scale * (-(switches[key][currentKey].y - background.height / 2) / background.width + (switches3D[key][currentKey].squareMeshTurned.geometry.parameters.width / 2) * Math.sin(switches3D[key][currentKey].squareMeshTurned.rotation.y)) + three.calcPositionY(), scale * (switches3D[key][currentKey].squareMeshTurned.geometry.parameters.depth / 2));
                 });
             });
             if (!gui.controlCenter && raycasterActive) {
@@ -4738,7 +4792,7 @@ function actionSync(objectName, index = undefined, params = undefined, notificat
                         notifyArr.push(getString(...elem.getString));
                     });
                     var notifyStr = formatJSString(notifyArr[0], ...notifyArr.slice(1));
-                    notify("#canvas-notifier", notifyStr, NotificationPriority.Default, 1000, null, null, client.y + menus.outerContainer.height);
+                    notify("#canvas-notifier", notifyStr, NotificationPriority.Default, 1000, null, null, getNotificationSpace());
                 }
                 break;
         }
@@ -5390,6 +5444,9 @@ const three = {
     calcScale() {
         return background.height / client.devicePixelRatio / client.height;
     },
+    calcPositionX() {
+        return (((background.x * 2 + background.width) / client.devicePixelRatio - client.width) / client.height) * (background.height / background.width / 2);
+    },
     calcPositionY() {
         return ((client.height - (background.y * 2 + background.height) / client.devicePixelRatio) / client.height) * (background.height / background.width / 2);
     },
@@ -5474,10 +5531,10 @@ const three = {
             }
         }
         if (three.cameraMode == ThreeCameraModes.FOLLOW_CAR) {
-            notify("#canvas-notifier", formatJSString(getString("appScreen3DViewCameraNotify", "."), getString(["appScreenCarNames", three.followObject])), NotificationPriority.Default, 2500, null, null, client.y + menus.outerContainer.height, NotificationChannel.Camera3D);
+            notify("#canvas-notifier", formatJSString(getString("appScreen3DViewCameraNotify", "."), getString(["appScreenCarNames", three.followObject])), NotificationPriority.Default, 2500, null, null, getNotificationSpace(), NotificationChannel.Camera3D);
         }
         else if (three.cameraMode == ThreeCameraModes.FOLLOW_TRAIN) {
-            notify("#canvas-notifier", formatJSString(getString("appScreen3DViewCameraNotify", "."), getString(["appScreenTrainNames", three.followObject])), NotificationPriority.Default, 2500, null, null, client.y + menus.outerContainer.height, NotificationChannel.Camera3D);
+            notify("#canvas-notifier", formatJSString(getString("appScreen3DViewCameraNotify", "."), getString(["appScreenTrainNames", three.followObject])), NotificationPriority.Default, 2500, null, null, getNotificationSpace(), NotificationChannel.Camera3D);
         }
         setGuiState("3d-cam-mode", three.cameraMode);
         setGuiState("3d-follow-object", three.followObject);
@@ -5492,16 +5549,10 @@ const three = {
             three.followCamControls.padding = three.followCamControls.width / 3;
             three.followCamControls.font = measureFontSize("speed", "Material Icons", 20, three.followCamControls.width, 5, 1.2);
             three.followCamControls.textSize = parseFloat(three.followCamControls.font.replace(/^([0-9.]+)px.*$/, "$1"));
-            three.followCamControls.x = client.width * client.devicePixelRatio - three.followCamControls.width - three.followCamControls.padding;
+            three.followCamControls.x = (client.width - client.unsafeArea.right) * client.devicePixelRatio - three.followCamControls.width - three.followCamControls.padding;
             three.followCamControls.y = Math.min(three.followCamControls.padding, (client.height * client.devicePixelRatio) / 5);
-            if ("windowControlsOverlay" in navigator) {
-                const windowControlsOverlayRect = navigator.windowControlsOverlay.getTitlebarAreaRect();
-                //TODO: Remove cast once TS is ready
-                if (windowControlsOverlayRect.top === 0) {
-                    three.followCamControls.y += windowControlsOverlayRect.height * client.devicePixelRatio;
-                }
-            }
-            three.followCamControls.maxHeight = (client.height - menus.outerContainer.height) * client.devicePixelRatio - three.followCamControls.y * 2;
+            three.followCamControls.maxHeight = (client.height - menus.outerContainer.height - client.unsafeArea.top - client.unsafeArea.bottom) * client.devicePixelRatio - three.followCamControls.y * 2;
+            three.followCamControls.y += client.unsafeArea.top * client.devicePixelRatio;
             if (three.cameraMode == ThreeCameraModes.FOLLOW_CAR) {
                 const maxSymbolsInUse = 3;
                 three.followCamControls.height = three.followCamControls.padding * (maxSymbolsInUse - 1) + three.followCamControls.textSize * maxSymbolsInUse;
@@ -5537,7 +5588,7 @@ const three = {
 const debug = { paint: true };
 //Client and input configuration
 const hardware = { mouse: { moveX: 0, moveY: 0, downX: 0, downY: 0, downTime: 0, upX: 0, upY: 0, upTime: 0, isMoving: false, isHold: false, cursor: "default" }, keyboard: { keysHold: [] } };
-const client = { devicePixelRatio: 1, zoomAndTilt: { maxScale: 6, minScale: 1.2 } };
+const client = { devicePixelRatio: 1, zoomAndTilt: { maxScale: 6, minScale: 1.2, realScale: 1, pinchScale: 1, pinchScaleOld: 1, rotation: 0 } };
 //Action definitions
 const trainActions = {
     checkRange(i) {
@@ -5612,7 +5663,7 @@ const switchActions = {
             switches[key][side].turned = !switches[key][side].turned;
             switches[key][side].lastStateChange = frameNo;
             animateWorker.postMessage({ k: "switches", switches: switches });
-            notify("#canvas-notifier", getString("appScreenSwitchTurns", "."), NotificationPriority.Default, 500, null, null, client.y + menus.outerContainer.height, NotificationChannel.TrainSwitches);
+            notify("#canvas-notifier", getString("appScreenSwitchTurns", "."), NotificationPriority.Default, 500, null, null, getNotificationSpace(), NotificationChannel.TrainSwitches);
         }
         if (audioControl.existsObject("switch")) {
             audioControl.stopObject("switch");
@@ -5634,7 +5685,7 @@ const carActions = {
                 carParams.autoModeOff = false;
                 carParams.autoModeRuns = true;
                 carParams.autoModeInit = true;
-                notify("#canvas-notifier", formatJSString(getString("appScreenCarAutoModeChange", "."), getString("appScreenCarAutoModeInit")), NotificationPriority.Default, 500, null, null, client.y + menus.outerContainer.height);
+                notify("#canvas-notifier", formatJSString(getString("appScreenCarAutoModeChange", "."), getString("appScreenCarAutoModeInit")), NotificationPriority.Default, 500, null, null, getNotificationSpace());
                 return true;
             }
             return false;
@@ -5643,7 +5694,7 @@ const carActions = {
             if (this.checkReady() && !carParams.autoModeOff && !carParams.isBackToRoot) {
                 carParams.autoModeRuns = true;
                 carParams.isBackToRoot = true;
-                notify("#canvas-notifier", getString("appScreenCarAutoModeParking", "."), NotificationPriority.Default, 750, null, null, client.y + menus.outerContainer.height);
+                notify("#canvas-notifier", getString("appScreenCarAutoModeParking", "."), NotificationPriority.Default, 750, null, null, getNotificationSpace());
                 return true;
             }
             return false;
@@ -5653,7 +5704,7 @@ const carActions = {
                 return false;
             }
             carParams.autoModeRuns = false;
-            notify("#canvas-notifier", formatJSString(getString("appScreenCarAutoModeChange", "."), getString("appScreenCarAutoModePause")), NotificationPriority.Default, 500, null, null, client.y + menus.outerContainer.height);
+            notify("#canvas-notifier", formatJSString(getString("appScreenCarAutoModeChange", "."), getString("appScreenCarAutoModePause")), NotificationPriority.Default, 500, null, null, getNotificationSpace());
             return true;
         },
         resume() {
@@ -5662,7 +5713,7 @@ const carActions = {
             }
             carParams.autoModeRuns = true;
             carParams.autoModeInit = true;
-            notify("#canvas-notifier", formatJSString(getString("appScreenCarAutoModeChange", "."), getString("appScreenCarAutoModeInit")), NotificationPriority.Default, 500, null, null, client.y + menus.outerContainer.height);
+            notify("#canvas-notifier", formatJSString(getString("appScreenCarAutoModeChange", "."), getString("appScreenCarAutoModeInit")), NotificationPriority.Default, 500, null, null, getNotificationSpace());
             return true;
         }
     },
@@ -5686,7 +5737,7 @@ const carActions = {
             cars[car].backToInit = false;
             carParams.init = false;
             carParams.autoModeOff = true;
-            notify("#canvas-notifier", formatJSString(getString("appScreenObjectStarts", "."), getString(["appScreenCarNames", car])), NotificationPriority.Default, 500, null, null, client.y + menus.outerContainer.height);
+            notify("#canvas-notifier", formatJSString(getString("appScreenObjectStarts", "."), getString(["appScreenCarNames", car])), NotificationPriority.Default, 500, null, null, getNotificationSpace());
             return true;
         },
         stop(car) {
@@ -5699,7 +5750,7 @@ const carActions = {
             cars[car].backToInit = false;
             carParams.init = false;
             carParams.autoModeOff = true;
-            notify("#canvas-notifier", formatJSString(getString("appScreenObjectStops", "."), getString(["appScreenCarNames", car])), NotificationPriority.Default, 500, null, null, client.y + menus.outerContainer.height);
+            notify("#canvas-notifier", formatJSString(getString("appScreenObjectStops", "."), getString(["appScreenCarNames", car])), NotificationPriority.Default, 500, null, null, getNotificationSpace());
             return true;
         },
         backwards(car) {
@@ -5713,7 +5764,7 @@ const carActions = {
                 return false;
             }
             cars[car].move = true;
-            notify("#canvas-notifier", formatJSString(getString("appScreenCarStepsBack", "."), getString(["appScreenCarNames", car])), NotificationPriority.Default, 750, null, null, client.y + menus.outerContainer.height);
+            notify("#canvas-notifier", formatJSString(getString("appScreenCarStepsBack", "."), getString(["appScreenCarNames", car])), NotificationPriority.Default, 750, null, null, getNotificationSpace());
             return true;
         },
         park(car) {
@@ -5722,7 +5773,7 @@ const carActions = {
             }
             cars[car].move = true;
             cars[car].backToInit = true;
-            notify("#canvas-notifier", formatJSString(getString("appScreenCarParking", "."), getString(["appScreenCarNames", car])), NotificationPriority.Default, 500, null, null, client.y + menus.outerContainer.height);
+            notify("#canvas-notifier", formatJSString(getString("appScreenCarParking", "."), getString(["appScreenCarNames", car])), NotificationPriority.Default, 500, null, null, getNotificationSpace());
             return true;
         }
     }
@@ -6014,7 +6065,7 @@ function prepareInit(selectedMode) {
         document.body.style.cursor = "";
         if (currentMode == Modes.MULTIPLAYER) {
             if (!("WebSocket" in window)) {
-                notify("#canvas-notifier", getString("appScreenTeamplayNoWebsocket", "!", "upper"), NotificationPriority.High, 6000, null, null, client.y + menus.outerContainer.height);
+                notify("#canvas-notifier", getString("appScreenTeamplayNoWebsocket", "!", "upper"), NotificationPriority.High, 6000, null, null, getNotificationSpace());
                 currentMode = Modes.SINGLEPLAYER;
             }
         }
@@ -6432,7 +6483,10 @@ function init(state = "reload") {
         return true;
     }
     if (state == "reload") {
-        //Reset multiplayer mode
+        //Reset multiplayer mode: leaving on purpose ends a game that has not started yet at once
+        if (onlineConnection.socket?.readyState == WebSocket.OPEN) {
+            onlineConnection.send("leave");
+        }
         onlineConnection.socket?.close();
         //Reset timeouts
         if (drawTimeout !== undefined && drawTimeout !== null) {
@@ -6491,6 +6545,10 @@ function init(state = "reload") {
         document.removeEventListener("keydown", preventKeyZoomDuringLoad);
         document.removeEventListener("keyup", preventKeyZoomDuringLoad);
         window.removeEventListener("resize", requestResize);
+        if ("windowControlsOverlay" in navigator) {
+            //TODO: Remove cast once TS is ready
+            navigator.windowControlsOverlay.removeEventListener("geometrychange", requestResize);
+        }
         //Normal mode
         document.removeEventListener("keydown", onKeyDown);
         document.removeEventListener("keyup", onKeyUp);
@@ -6968,7 +7026,7 @@ function init(state = "reload") {
             const scale = three.calcScale();
             background3D.flat.mesh.scale.x = scale;
             background3D.flat.mesh.scale.y = scale;
-            background3D.flat.mesh.position.set(0, three.calcPositionY(), 0);
+            background3D.flat.mesh.position.set(three.calcPositionX(), three.calcPositionY(), 0);
         };
         background3D.flat.resize();
         three.mainGroup.add(background3D.flat.mesh);
@@ -6985,7 +7043,7 @@ function init(state = "reload") {
             const scale = three.calcScale();
             background3D.flatBehind.mesh.scale.x = -scale;
             background3D.flatBehind.mesh.scale.y = -scale;
-            background3D.flatBehind.mesh.position.set(0, three.calcPositionY(), -scale * 0.001);
+            background3D.flatBehind.mesh.position.set(three.calcPositionX(), three.calcPositionY(), -scale * 0.001);
         };
         background3D.flatBehind.resize();
         three.mainGroup.add(background3D.flatBehind.mesh);
@@ -6997,20 +7055,22 @@ function init(state = "reload") {
             background3D.three.mesh.scale.x = scale;
             background3D.three.mesh.scale.y = scale;
             background3D.three.mesh.scale.z = scale;
-            background3D.three.mesh.position.set(0, three.calcPositionY(), 0);
+            background3D.three.mesh.position.set(three.calcPositionX(), three.calcPositionY(), 0);
         };
         background3D.three.resize();
         three.mainGroup.add(background3D.three.mesh);
     }
     background3D.aquarium.canvas = new THREE.CanvasTexture(canvasAquarium);
     background3D.aquarium.mesh = new THREE.Mesh(new THREE.PlaneGeometry(6.06, 0.9), new THREE.MeshPhysicalMaterial({ map: background3D.aquarium.canvas }));
+    // The heights come from the geometry, upright by the rotation: a measured box would depend on
+    // the scene's tilt and rotation once the mesh is in it
     background3D.aquarium.resize = function () {
         const scale = three.calcScale();
         background3D.aquarium.mesh.scale.x = scale / 40;
         background3D.aquarium.mesh.scale.y = scale / 40;
         background3D.aquarium.mesh.scale.z = scale / 40;
         background3D.aquarium.mesh.rotation.x = Math.PI / 2;
-        background3D.aquarium.mesh.position.set(-scale * 0.067, three.calcPositionY() + scale * 0.093, new THREE.Box3().setFromObject(background3D.aquarium.mesh).getSize(new THREE.Vector3()).z / 2);
+        background3D.aquarium.mesh.position.set(-scale * 0.067 + three.calcPositionX(), three.calcPositionY() + scale * 0.093, (background3D.aquarium.mesh.geometry.parameters.height * background3D.aquarium.mesh.scale.y) / 2);
     };
     background3D.aquarium.resize();
     three.mainGroup.add(background3D.aquarium.mesh);
@@ -7022,7 +7082,7 @@ function init(state = "reload") {
         background3D.burningBuilding.mesh.scale.y = scale / 18;
         background3D.burningBuilding.mesh.scale.z = scale / 18;
         background3D.burningBuilding.mesh.rotation.x = Math.PI / 2;
-        background3D.burningBuilding.mesh.position.set(-scale * 0.383, three.calcPositionY() + scale * 0.07, new THREE.Box3().setFromObject(background3D.burningBuilding.mesh).getSize(new THREE.Vector3()).z / 2);
+        background3D.burningBuilding.mesh.position.set(-scale * 0.383 + three.calcPositionX(), three.calcPositionY() + scale * 0.07, (background3D.burningBuilding.mesh.geometry.parameters.height * background3D.burningBuilding.mesh.scale.y) / 2);
     };
     background3D.burningBuilding.resize();
     three.mainGroup.add(background3D.burningBuilding.mesh);
@@ -7251,7 +7311,7 @@ window.addEventListener("load", function () {
                 chatInnerScrollToBottom.toggleDisplay = function () {
                     if (chatInnerMessages.lastChild != null) {
                         chatInnerScrollToBottom.style.display = chatInner.scrollHeight > chatInner.offsetHeight && chatInner.scrollHeight - chatInner.scrollTop > chatInner.offsetHeight + chatInnerMessages.lastChild.offsetHeight ? "flex" : "";
-                        chatInnerScrollToBottom.style.top = Math.max(0, chatInner.offsetHeight - chatInnerScrollToBottom.offsetHeight - 50) + "px";
+                        chatInnerScrollToBottom.style.top = chatInner.getBoundingClientRect().top + Math.max(0, chatInner.offsetHeight - chatInnerScrollToBottom.offsetHeight - 50) + "px";
                     }
                     else {
                         chatInnerScrollToBottom.style.display = "";
@@ -7316,7 +7376,7 @@ window.addEventListener("load", function () {
                             }
                         }
                         if (!smileySupport) {
-                            notify("#canvas-notifier", getString("appScreenTeamplayChatNoEmojis"), NotificationPriority.High, 6000, null, null, client.y + menus.outerContainer.height);
+                            notify("#canvas-notifier", getString("appScreenTeamplayChatNoEmojis"), NotificationPriority.High, 6000, null, null, getNotificationSpace());
                         }
                     };
                 }
@@ -7379,6 +7439,23 @@ window.addEventListener("load", function () {
                                 onlineConnection.autoJoin = false;
                                 onlineConnection.send("start");
                             };
+                        }
+                        function runGame() {
+                            onlineConnection.run = true;
+                            onlineConnection.stop = false;
+                            onlineConnection.paused = false;
+                            onlineConnection.syncing = false;
+                            multiplayerMode.waitingClock.visible = false;
+                            if (multiplayerMode.syncRequestTimeout !== undefined && multiplayerMode.syncRequestTimeout !== null) {
+                                clearTimeout(multiplayerMode.syncRequestTimeout);
+                            }
+                            if (onlineConnection.locomotive) {
+                                multiplayerMode.syncRequestTimeout = setTimeout(sendSyncRequest, multiplayerMode.syncInterval);
+                            }
+                            var parent = document.querySelector("#game");
+                            var elem = parent.querySelector("#game-gameplay");
+                            resetForElement(parent, elem);
+                            calcMenusAndBackground("resize");
                         }
                         function showNewGameLink() {
                             onlineConnection.gameKey = "";
@@ -7505,8 +7582,17 @@ window.addEventListener("load", function () {
                         if (reconnect > 0 && onlineConnection.gameKey == "") {
                             return;
                         }
+                        else if (reconnect > 0 && client.hidden) {
+                            // An app in the background may lose its connection (Android closes it):
+                            // the tries wait for the app to return and do not count meanwhile
+                            onlineConnection.reconnectTimeout = setTimeout(function () {
+                                onlineConnection.connect(reconnect);
+                            }, reconnectTime);
+                            return;
+                        }
                         else if (reconnect == 0) {
                             onlineConnection.run = false;
+                            onlineConnection.joined = false;
                         }
                         onlineConnection.socket = new WebSocket(multiplayerMode.serverURI);
                         onlineConnection.socket.onopen = function () {
@@ -7519,7 +7605,7 @@ window.addEventListener("load", function () {
                         };
                         onlineConnection.socket.onclose = function () {
                             if (currentMode == Modes.MULTIPLAYER) {
-                                if (reconnect > maxReconnect || onlineConnection.gameKey == "" || !onlineConnection.run) {
+                                if (reconnect > maxReconnect || onlineConnection.gameKey == "" || !onlineConnection.joined) {
                                     showNewGameLink();
                                     notify("#canvas-notifier", getString("appScreenTeamplayGameEnded", "."), NotificationPriority.High, 900, null, null, client.height);
                                 }
@@ -7611,6 +7697,7 @@ window.addEventListener("load", function () {
                                         break;
                                     case "connect":
                                         if (json.errorLevel === ERROR_LEVEL_OKAY) {
+                                            onlineConnection.joined = true;
                                             onlineConnection.locomotive = true;
                                             const connectData = JSON.parse(json.data);
                                             onlineConnection.gameId = connectData.id;
@@ -7636,6 +7723,7 @@ window.addEventListener("load", function () {
                                     case "join":
                                         if (json.sessionId == onlineConnection.sessionId) {
                                             if (json.errorLevel === ERROR_LEVEL_OKAY) {
+                                                onlineConnection.joined = true;
                                                 onlineConnection.locomotive = false;
                                                 showStartGame(json.data);
                                             }
@@ -7682,21 +7770,7 @@ window.addEventListener("load", function () {
                                                     }
                                                     break;
                                                 case "run":
-                                                    onlineConnection.run = true;
-                                                    onlineConnection.stop = false;
-                                                    onlineConnection.paused = false;
-                                                    onlineConnection.syncing = false;
-                                                    multiplayerMode.waitingClock.visible = false;
-                                                    if (multiplayerMode.syncRequestTimeout !== undefined && multiplayerMode.syncRequestTimeout !== null) {
-                                                        clearTimeout(multiplayerMode.syncRequestTimeout);
-                                                    }
-                                                    if (onlineConnection.locomotive) {
-                                                        multiplayerMode.syncRequestTimeout = setTimeout(sendSyncRequest, multiplayerMode.syncInterval);
-                                                    }
-                                                    var parent = document.querySelector("#game");
-                                                    var elem = parent.querySelector("#game-gameplay");
-                                                    resetForElement(parent, elem);
-                                                    calcMenusAndBackground("resize");
+                                                    runGame();
                                                     break;
                                             }
                                         }
@@ -7718,7 +7792,7 @@ window.addEventListener("load", function () {
                                                 notifyStr = json.sessionName + ": " + notifyStr;
                                             }
                                             if (onlineConnection.sessionId != json.sessionId || !input.notificationOnlyForOthers) {
-                                                notify("#canvas-notifier", notifyStr, NotificationPriority.Default, 1000, null, null, client.y + menus.outerContainer.height);
+                                                notify("#canvas-notifier", notifyStr, NotificationPriority.Default, 1000, null, null, getNotificationSpace());
                                             }
                                         }
                                         switch (input.objectName) {
@@ -7804,7 +7878,7 @@ window.addEventListener("load", function () {
                                             multiplayerMode.waitingClock.visible = false;
                                         }
                                         if (json.errorLevel !== ERROR_LEVEL_OKAY) {
-                                            notify("#canvas-notifier", getString("appScreenTeamplaySyncError", "."), NotificationPriority.High, 900, null, null, client.y + menus.outerContainer.height);
+                                            notify("#canvas-notifier", getString("appScreenTeamplaySyncError", "."), NotificationPriority.High, 900, null, null, getNotificationSpace());
                                         }
                                         if (!onlineConnection.paused) {
                                             if (multiplayerMode.syncRequestTimeout !== undefined && multiplayerMode.syncRequestTimeout !== null) {
@@ -7827,7 +7901,7 @@ window.addEventListener("load", function () {
                                         onlineConnection.paused = true;
                                         audioControl.playAndPauseAll();
                                         animateWorker.postMessage({ k: "pause" });
-                                        notify("#canvas-notifier", getString("appScreenTeamplayGamePaused", "."), NotificationPriority.High, 900, null, null, client.y + menus.outerContainer.height);
+                                        notify("#canvas-notifier", getString("appScreenTeamplayGamePaused", "."), NotificationPriority.High, 900, null, null, getNotificationSpace());
                                         break;
                                     case "resume":
                                         if (onlineConnection.paused) {
@@ -7843,12 +7917,17 @@ window.addEventListener("load", function () {
                                                 multiplayerMode.waitingClock.visible = false;
                                             }
                                             audioControl.playAndPauseAll();
-                                            notify("#canvas-notifier", getString("appScreenTeamplayGameResumed", "."), NotificationPriority.High, 900, null, null, client.y + menus.outerContainer.height);
+                                            notify("#canvas-notifier", getString("appScreenTeamplayGameResumed", "."), NotificationPriority.High, 900, null, null, getNotificationSpace());
                                             animateWorker.postMessage({ k: "resume" });
                                         }
                                         break;
                                     case "leave":
-                                        notify("#canvas-notifier", json.sessionName + ": " + getString("appScreenTeamplayTeammateLeft", "."), NotificationPriority.High, 900, null, null, client.y + menus.outerContainer.height);
+                                        notify("#canvas-notifier", json.sessionName + ": " + getString("appScreenTeamplayTeammateLeft", "."), NotificationPriority.High, 900, null, null, getNotificationSpace());
+                                        // Before the start the game ends with the teammate: nothing
+                                        // to reconnect to
+                                        if (json.errorLevel === ERROR_LEVEL_ERROR) {
+                                            onlineConnection.gameKey = "";
+                                        }
                                         break;
                                     case "chat-msg":
                                         chatInnerNone.style.display = "none";
@@ -7894,10 +7973,28 @@ window.addEventListener("load", function () {
                                         }
                                         else {
                                             reconnect = 0;
+                                            // The game's state, which older servers do not send:
+                                            // meanwhile teammates may have joined or got ready, or
+                                            // the game started without the message reaching the app
+                                            if (json.data) {
+                                                const state = JSON.parse(json.data);
+                                                if (state.running) {
+                                                    if (!onlineConnection.run) {
+                                                        runGame();
+                                                    }
+                                                }
+                                                else if (!state.ready && state.teamSize > 1) {
+                                                    showStartGame(state.teamSize.toString());
+                                                    if (onlineConnection.autoJoin && state.readySize > 0) {
+                                                        onlineConnection.autoJoin = false;
+                                                        onlineConnection.send("start");
+                                                    }
+                                                }
+                                            }
                                         }
                                         break;
                                     case "unknown":
-                                        notify("#canvas-notifier", getString("appScreenTeamplayUnknownRequest", "."), NotificationPriority.High, 2000, null, null, client.y + menus.outerContainer.height);
+                                        notify("#canvas-notifier", getString("appScreenTeamplayUnknownRequest", "."), NotificationPriority.High, 2000, null, null, getNotificationSpace());
                                         break;
                                 }
                             }
@@ -7905,12 +8002,12 @@ window.addEventListener("load", function () {
                                 if (APP_DATA.debug) {
                                     console.error(error);
                                 }
-                                notify("#canvas-notifier", getString("appScreenTeamplayMsgError", "."), NotificationPriority.High, 900, null, null, client.y + menus.outerContainer.height);
+                                notify("#canvas-notifier", getString("appScreenTeamplayMsgError", "."), NotificationPriority.High, 900, null, null, getNotificationSpace());
                             }
                         };
                         onlineConnection.socket.onerror = function () {
                             if (currentMode == Modes.MULTIPLAYER) {
-                                if (reconnect > maxReconnect || onlineConnection.gameKey == "" || !onlineConnection.run) {
+                                if (reconnect > maxReconnect || onlineConnection.gameKey == "" || !onlineConnection.joined) {
                                     showNewGameLink();
                                     notify("#canvas-notifier", getString("appScreenTeamplayConnectionError", "!"), NotificationPriority.High, 6000, function () {
                                         followLink("error#tp-connection", "_self", LinkStates.InternalHtml);
@@ -8019,11 +8116,7 @@ window.addEventListener("load", function () {
                                     trains3D[i].meshBack.right.scale.x *= -1;
                                 }
                             }
-                            // Measured level, as the pitch on a ramp would make the box higher
-                            const pitch = trains3D[i].mesh.rotation.y;
-                            trains3D[i].mesh.rotation.y = 0;
-                            trains3D[i].positionZ = new THREE.Box3().setFromObject(trains3D[i].mesh).getSize(new THREE.Vector3()).z / 2;
-                            trains3D[i].mesh.rotation.y = pitch;
+                            trains3D[i].positionZ = (getModelHeight3D(train.src) * trains3D[i].mesh.scale.z) / 2;
                         };
                         trains3D[i].resize();
                         trains3D[i].mesh.callback = trainCallback;
@@ -8093,11 +8186,7 @@ window.addEventListener("load", function () {
                                         trains3D[i].cars[j].meshBack.right.scale.x *= -1;
                                     }
                                 }
-                                // Measured level, as the pitch on a ramp would make the box higher
-                                const pitch = trains3D[i].cars[j].mesh.rotation.y;
-                                trains3D[i].cars[j].mesh.rotation.y = 0;
-                                trains3D[i].cars[j].positionZ = new THREE.Box3().setFromObject(trains3D[i].cars[j].mesh).getSize(new THREE.Vector3()).z / 2;
-                                trains3D[i].cars[j].mesh.rotation.y = pitch;
+                                trains3D[i].cars[j].positionZ = (getModelHeight3D(car.src) * trains3D[i].cars[j].mesh.scale.z) / 2;
                             };
                             trains3D[i].cars[j].resize();
                             trains3D[i].cars[j].mesh.callback = trainCallback;
@@ -8202,7 +8291,7 @@ window.addEventListener("load", function () {
                     cars3D[i].resizeParkingLot = function () {
                         const scale = three.calcScale();
                         cars3D[i].meshParkingLot.scale.set(scale, scale, scale);
-                        cars3D[i].meshParkingLot.position.set(scale * ((carWays[i].start[cars[i].startFrame].x - background.width / 2) / background.width), scale * (-(carWays[i].start[cars[i].startFrame].y - background.height / 2) / background.width) + three.calcPositionY(), scale * (height3D / 2));
+                        cars3D[i].meshParkingLot.position.set(scale * ((carWays[i].start[cars[i].startFrame].x - background.width / 2) / background.width) + three.calcPositionX(), scale * (-(carWays[i].start[cars[i].startFrame].y - background.height / 2) / background.width) + three.calcPositionY(), scale * (height3D / 2));
                     };
                     cars3D[i].meshParkingLot.callback = function () {
                         if (carParams.autoModeOff) {
@@ -8219,7 +8308,7 @@ window.addEventListener("load", function () {
                         cars3D[i].resize = function () {
                             const scale = three.calcScale();
                             cars3D[i].mesh.scale.set(scale * (cars[i].width / background.width), scale * (cars[i].width / background.width), scale * (cars[i].width / background.width));
-                            cars3D[i].positionZ = new THREE.Box3().setFromObject(cars3D[i].mesh).getSize(new THREE.Vector3()).z / 2;
+                            cars3D[i].positionZ = (getModelHeight3D(car.src) * cars3D[i].mesh.scale.z) / 2;
                             cars3D[i].resizeParkingLot();
                         };
                         cars3D[i].resize();
@@ -8287,8 +8376,8 @@ window.addEventListener("load", function () {
                                 switches3D[key][currentKey].squareMeshHighlight.scale.set(scale, scale, scale);
                                 switches3D[key][currentKey].squareMeshNormal.scale.set(scale, scale, scale);
                                 switches3D[key][currentKey].squareMeshTurned.scale.set(scale, scale, scale);
-                                switches3D[key][currentKey].circleMesh.position.set(scale * ((switches[key][currentKey].x - background.width / 2) / background.width), scale * (-(switches[key][currentKey].y - background.height / 2) / background.width) + three.calcPositionY(), scale * (height3D / 2));
-                                switches3D[key][currentKey].circleMeshSmall.position.set(scale * ((switches[key][currentKey].x - background.width / 2) / background.width), scale * (-(switches[key][currentKey].y - background.height / 2) / background.width) + three.calcPositionY(), scale * (radius / 8));
+                                switches3D[key][currentKey].circleMesh.position.set(scale * ((switches[key][currentKey].x - background.width / 2) / background.width) + three.calcPositionX(), scale * (-(switches[key][currentKey].y - background.height / 2) / background.width) + three.calcPositionY(), scale * (height3D / 2));
+                                switches3D[key][currentKey].circleMeshSmall.position.set(scale * ((switches[key][currentKey].x - background.width / 2) / background.width) + three.calcPositionX(), scale * (-(switches[key][currentKey].y - background.height / 2) / background.width) + three.calcPositionY(), scale * (radius / 8));
                             };
                             switches3D[key][currentKey].resize();
                             three.mainGroup.add(switches3D[key][currentKey].circleMesh);
@@ -8316,6 +8405,12 @@ window.addEventListener("load", function () {
                 modeSwitching = false;
                 //Trigger resize
                 window.addEventListener("resize", requestResize);
+                // Showing or hiding the title bar of an installed desktop app (Window Controls
+                // Overlay) changes the unsafe area without a resize
+                if ("windowControlsOverlay" in navigator) {
+                    //TODO: Remove cast once TS is ready
+                    navigator.windowControlsOverlay.addEventListener("geometrychange", requestResize);
+                }
                 requestResize();
                 //Initialize canvas
                 drawInterval = message.data.animateInterval;
@@ -8394,14 +8489,14 @@ window.addEventListener("load", function () {
                     loadingAnimation.fade(function () {
                         var localAppData = getLocalAppDataCopy();
                         if (getSetting("classicUI") && !classicUI.trainSwitch.selectedTrainDisplay.visible && !gui.three) {
-                            notify("#canvas-notifier", formatJSString(getString("appScreenTrainSelected", "."), getString(["appScreenTrainNames", trainParams.selected]), getString("appScreenTrainSelectedAuto", " ")), NotificationPriority.High, 3000, null, null, client.y + menus.outerContainer.height);
+                            notify("#canvas-notifier", formatJSString(getString("appScreenTrainSelected", "."), getString(["appScreenTrainNames", trainParams.selected]), getString("appScreenTrainSelectedAuto", " ")), NotificationPriority.High, 3000, null, null, getNotificationSpace());
                         }
                         else if (state == "load" && localAppData != null && (localAppData.version.major < APP_DATA.version.major || (localAppData.version.major == APP_DATA.version.major && localAppData.version.minor < APP_DATA.version.minor))) {
-                            const event = new CustomEvent("moroway-app-update-notification", { detail: { notifyMinHeight: client.y + menus.outerContainer.height } });
+                            const event = new CustomEvent("moroway-app-update-notification", { detail: { notifyMinHeight: getNotificationSpace() } });
                             document.dispatchEvent(event);
                         }
                         else if (state == "load") {
-                            const event = new CustomEvent("moroway-app-ready-notification", { detail: { notifyMinHeight: client.y + menus.outerContainer.height } });
+                            const event = new CustomEvent("moroway-app-ready-notification", { detail: { notifyMinHeight: getNotificationSpace() } });
                             document.dispatchEvent(event);
                         }
                         setLocalAppDataCopy();
@@ -8558,7 +8653,7 @@ window.addEventListener("load", function () {
                             if (APP_DATA.debug) {
                                 console.error(e);
                             }
-                            notify("#canvas-notifier", getString("appScreenSaveGameError", "."), NotificationPriority.High, 1000, null, null, client.y + menus.outerContainer.height);
+                            notify("#canvas-notifier", getString("appScreenSaveGameError", "."), NotificationPriority.High, 1000, null, null, getNotificationSpace());
                         }
                     }
                     animateWorker.postMessage({ k: "game-saved" });
@@ -8831,6 +8926,13 @@ window.addEventListener("load", function () {
 window.addEventListener("error", function () {
     onlineConnection.socket?.close();
     audioControl.stopAll();
+});
+// Leaving the page for good ends a game that has not started yet at once; a page the browser
+// keeps to come back to (e.g. after an accidental navigation) may still rejoin
+window.addEventListener("pagehide", function (event) {
+    if (!event.persisted && onlineConnection.socket?.readyState == WebSocket.OPEN) {
+        onlineConnection.send("leave");
+    }
 });
 window.addEventListener("popstate", function (event) {
     if (event.state) {

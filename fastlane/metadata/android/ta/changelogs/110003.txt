@@ -1,0 +1,6 @@
+Keep the board and controls clear of screen cutouts and system bars.
+Zoom, tilt and rotation of the 3D view stay when the window changes size.
+Multiplayer: Reconnect also before the game starts, e.g. after sharing the game link.
+Multiplayer: One minute to come back after a connection loss; teammates learn at once when someone leaves on purpose.
+The app turns with the device; landscape can be locked in the settings.
+பிழைத்திருத்தங்கள்.

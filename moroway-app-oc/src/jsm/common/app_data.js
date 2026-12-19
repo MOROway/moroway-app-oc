@@ -12,7 +12,7 @@ const APP_DATA = {
         // @ts-ignore
         minor: 0,
         // @ts-ignore
-        patch: 3,
+        patch: 4,
         // @ts-ignore
         beta: 0,
         date: {
@@ -21,7 +21,7 @@ const APP_DATA = {
             // @ts-ignore
             month: 12,
             // @ts-ignore
-            day: 4
+            day: 19
         }
     },
     platform: "oc",

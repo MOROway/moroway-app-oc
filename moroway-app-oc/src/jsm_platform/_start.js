@@ -25,7 +25,7 @@ function styleContent() {
         var iconSizeSmall = (iconSize / 4) * parseFloat(window.getComputedStyle(icons[iC].parentElement.parentElement).getPropertyValue("flex-grow"));
         icons[iC].style.width = iconSizeSmall + "px";
         icons[iC].style.height = iconSizeSmall + "px";
-        icons[iC].querySelector(".material-icons").style.fontSize = iconSizeSmall * 0.9 + "px";
+        (icons[iC].querySelector(".material-icons")).style.fontSize = iconSizeSmall * 0.9 + "px";
         icons[iC].style.left = icons[iC].parentElement.offsetLeft + icons[iC].parentElement.offsetWidth / 2 + icons[iC].offsetWidth / 2 + "px";
         icons[iC].style.top = icons[iC].parentElement.offsetTop + icons[iC].parentElement.offsetHeight / 2 + icons[iC].offsetHeight / 2 + "px";
     }

@@ -11,6 +11,10 @@ body {
     padding: 0;
     margin: 0;
     border: 0;
+    width: 100vw;
+    width: 100svw;
+    height: 100vh;
+    height: 100svh;
 }
 
 .material-icons {
@@ -24,18 +28,17 @@ body {
     text-shadow: 0 0 10px white;
     text-align: center;
     padding: 5vh 2vw;
-    margin: 0;
+    margin-left: var(--unsafe-area-left, 0px);
+    margin-right: var(--unsafe-area-right, 0px);
+    margin-top: var(--unsafe-area-top, 0px);
+    margin-bottom: var(--unsafe-area-bottom, 0px);
     font-size: 2.5em;
     line-height: 2em;
     overflow-y: auto;
-    max-height: 85vh;
-    max-height: 85svh;
-    min-height: 85vh;
-    min-height: 85svh;
-    height: 85vh;
-    height: 85svh;
-    width: 90vw;
-    width: 90svw;
+    height: calc(85vh - var(--unsafe-area-top, 0px) - var(--unsafe-area-bottom, 0px));
+    height: calc(85svh - var(--unsafe-area-top, 0px) - var(--unsafe-area-bottom, 0px));
+    width: calc(90vw - var(--unsafe-area-left, 0px) - var(--unsafe-area-right, 0px));
+    width: calc(90svw - var(--unsafe-area-left, 0px) - var(--unsafe-area-right, 0px));
     border-radius: 3vh;
     border: 2vw solid rgba(0, 0, 0, 0.2);
     border-top: 1vh solid rgba(0, 0, 0, 0.2);

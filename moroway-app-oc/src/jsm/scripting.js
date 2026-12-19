@@ -532,12 +532,31 @@ function drawMenu(state) {
                     menus.infoOverlay.focus = Number(target.textContent);
                     menus.infoOverlay.overlayText.textContent = getString(["appScreenGraphicalInfoList", parseInt(target.textContent, 10) - 1]);
                     menus.infoOverlay.overlayText.style.display = "flex";
-                    while (menus.infoOverlay.overlayText.offsetWidth < menus.infoOverlay.overlayText.scrollWidth) {
-                        var fontSize = getComputedStyle(menus.infoOverlay.overlayText).getPropertyValue("font-size");
-                        menus.infoOverlay.overlayText.style.fontSize = parseFloat(fontSize.substring(0, fontSize.length - 2)) * 0.9 + "px";
+                    var fontSizeRun = 0;
+                    while (menus.infoOverlay.overlayText.offsetWidth < menus.infoOverlay.overlayText.scrollWidth && fontSizeRun < 100) {
+                        menus.infoOverlay.overlayText.style.fontSize =
+                            0.9 *
+                                parseFloat(getComputedStyle(menus.infoOverlay.overlayText)
+                                    .getPropertyValue("font-size")
+                                    .replaceAll(/[^0-9.]/g, "")) +
+                                "px";
+                        fontSizeRun++;
                     }
                     var overlayTextHeight = menus.infoOverlay.overlayText.offsetHeight;
-                    menus.infoOverlay.overlayText.style.height = Math.max(client.y, overlayTextHeight) + "px";
+                    menus.infoOverlay.overlayText.style.height =
+                        Math.max(client.y -
+                            parseFloat(getComputedStyle(menus.infoOverlay.overlayText)
+                                .getPropertyValue("padding-top")
+                                .replaceAll(/[^0-9.]/g, "")) -
+                            parseFloat(getComputedStyle(menus.infoOverlay.overlayText)
+                                .getPropertyValue("padding-bottom")
+                                .replaceAll(/[^0-9.]/g, "")) -
+                            parseFloat(getComputedStyle(menus.infoOverlay.overlayText)
+                                .getPropertyValue("border-top-width")
+                                .replaceAll(/[^0-9.]/g, "")) -
+                            parseFloat(getComputedStyle(menus.infoOverlay.overlayText)
+                                .getPropertyValue("border-bottom-width")
+                                .replaceAll(/[^0-9.]/g, "")), overlayTextHeight) + "px";
                     menus.infoOverlay.textTimeout = setTimeout(function () {
                         if (menus.infoOverlay.scaleInterval != undefined && menus.infoOverlay.scaleInterval != null) {
                             clearInterval(menus.infoOverlay.scaleInterval);
@@ -8002,7 +8021,7 @@ window.addEventListener("load", function () {
                                 if (APP_DATA.debug) {
                                     console.error(error);
                                 }
-                                notify("#canvas-notifier", getString("appScreenTeamplayMsgError", "."), NotificationPriority.High, 900, null, null, getNotificationSpace());
+                                notify("#canvas-notifier", getString("appScreenTeamplayMsgError"), NotificationPriority.High, 900, null, null, getNotificationSpace());
                             }
                         };
                         onlineConnection.socket.onerror = function () {

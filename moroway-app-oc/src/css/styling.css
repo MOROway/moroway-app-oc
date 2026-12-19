@@ -160,9 +160,12 @@ canvas {
     position: fixed;
     overflow-y: auto;
     white-space: nowrap;
-    left: var(--client-unsafe-area-left, 0px);
-    right: var(--client-unsafe-area-right, 0px);
-    top: var(--client-unsafe-area-top, 0px);
+    left: 0;
+    right: 0;
+    top: 0;
+    padding-left: calc(10px + var(--client-unsafe-area-left, 0px));
+    padding-right: calc(10px + var(--client-unsafe-area-right, 0px));
+    padding-top: var(--client-unsafe-area-top, 0px);
     background: linear-gradient(to right, rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0.6));
     border-bottom: 2px solid rgba(210, 120, 27, 0.3);
     color: rgb(210, 120, 27);

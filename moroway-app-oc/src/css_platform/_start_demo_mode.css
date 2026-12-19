@@ -4,7 +4,10 @@ body {
 
 #content {
     background: rgba(207, 207, 207, 0.1);
-    padding: 20px;
+    padding-left: calc(20px + var(--unsafe-area-left, 0px));
+    padding-right: calc(20px + var(--unsafe-area-right, 0px));
+    padding-top: calc(20px + var(--unsafe-area-top, 0px));
+    padding-bottom: calc(20px + var(--unsafe-area-bottom, 0px));
     text-align: center;
     color: white;
 }

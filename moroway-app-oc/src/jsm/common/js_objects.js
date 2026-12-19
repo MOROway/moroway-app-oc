@@ -17,9 +17,9 @@ export function copyJSObject(object) {
     }
 }
 export function deepFreeze(object) {
-    if (typeof object == "object") {
+    if (typeof object == "object" && object !== null) {
         Object.keys(object).forEach(function (key) {
-            if (typeof object[key] == "object") {
+            if (typeof object[key] == "object" && object !== null) {
                 deepFreeze(object[key]);
             }
         });
